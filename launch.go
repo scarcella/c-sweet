@@ -63,6 +63,7 @@ func runLaunch(args []string) {
 		Name:    name,
 		Task:    task,
 		Command: strings.Join(cmdArgs, " "),
+		Source:  "managed",
 		CWD:     cwd,
 		PID:     os.Getpid(),
 		State:   "starting",

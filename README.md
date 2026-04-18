@@ -4,6 +4,8 @@ A local terminal dashboard for supervising coding agents.
 
 Instead of flipping between many agent terminals, `c-sweet` watches them for you and shows one compact view: what's running, what it's doing, what changed, and what needs attention.
 
+The dashboard groups sessions by task when present, otherwise by repo.
+
 ## What it watches
 
 - **Managed sessions** you start through `csweet launch` (wrapped in a PTY)

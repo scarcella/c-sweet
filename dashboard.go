@@ -84,22 +84,13 @@ type agentGroup struct {
 }
 
 type model struct {
-	db                          *sql.DB
-	agents                      []Agent
-	groups                      []SessionGroup
-	cursor                      int
-	offset                      int
-	detail                      bool
-	width                       int
-	height                      int
-	groupingFingerprint         string
-	groupingAgentSetFingerprint string
-	groupingPending             bool
-	groupingPendingFingerprint  string
-	groupingPendingAgentSet     string
-	groupingAttemptFingerprint  string
-	groupingAttemptAgentSet     string
-	groupingLastAttempt         time.Time
+	db     *sql.DB
+	agents []Agent
+	cursor int
+	offset int
+	detail bool
+	width  int
+	height int
 }
 
 func newModel(db *sql.DB) model {
@@ -127,42 +118,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		agents, _ := listAgents(m.db)
 		m.agents = agents
 		m.syncCursor(selectedID)
-
-		cmds := []tea.Cmd{tickCmd()}
-		if cmd := m.groupingRefreshCmd(); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		return m, tea.Batch(cmds...)
-	case groupingMsg:
-		if msg.agentSetFingerprint != m.groupingPendingAgentSet {
-			logGroupingf("dashboard drop: message agent_set=%q pending_agent_set=%q", shortFingerprint(msg.agentSetFingerprint), shortFingerprint(m.groupingPendingAgentSet))
-			return m, nil
-		}
-
-		m.groupingPending = false
-		m.groupingPendingFingerprint = ""
-		m.groupingPendingAgentSet = ""
-
-		currentAgentSet := groupingAgentSetFingerprint(m.agents)
-		if msg.err != nil || msg.agentSetFingerprint != currentAgentSet {
-			if msg.err != nil {
-				logGroupingf("dashboard result error: agent_set=%q err=%v", shortFingerprint(msg.agentSetFingerprint), msg.err)
-			} else {
-				logGroupingf("dashboard stale result: message_agent_set=%q current_agent_set=%q", shortFingerprint(msg.agentSetFingerprint), shortFingerprint(currentAgentSet))
-			}
-			if cmd := m.groupingRefreshCmd(); cmd != nil {
-				return m, cmd
-			}
-			return m, nil
-		}
-
-		selectedID := m.selectedAgentID()
-		m.groups = msg.groups
-		m.groupingFingerprint = msg.fingerprint
-		m.groupingAgentSetFingerprint = msg.agentSetFingerprint
-		logGroupingf("dashboard apply: agent_set=%q fingerprint=%q groups=%s", shortFingerprint(msg.agentSetFingerprint), shortFingerprint(msg.fingerprint), describeGroups(msg.groups))
-		m.syncCursor(selectedID)
-		return m, nil
+		return m, tickCmd()
 	case tea.KeyMsg:
 		switch {
 		case key.Matches(msg, key.NewBinding(key.WithKeys("q", "ctrl+c"))):
@@ -232,89 +188,22 @@ func (m *model) fixScroll() {
 	}
 }
 
-func (m *model) groupingRefreshCmd() tea.Cmd {
-	if len(m.agents) == 0 || !shouldInferGroups(m.agents) {
-		logGroupingf("dashboard skip: agents=%d pending=%t", len(m.agents), m.groupingPending)
-		m.groups = nil
-		m.groupingFingerprint = ""
-		m.groupingAgentSetFingerprint = ""
-		m.groupingPending = false
-		m.groupingPendingFingerprint = ""
-		m.groupingPendingAgentSet = ""
-		m.groupingAttemptFingerprint = ""
-		m.groupingAttemptAgentSet = ""
-		return nil
-	}
-
-	fingerprint := groupingFingerprint(m.agents)
-	agentSet := groupingAgentSetFingerprint(m.agents)
-	if m.groupingPending && agentSet == m.groupingPendingAgentSet {
-		logGroupingf("dashboard skip: pending agent_set=%q", shortFingerprint(agentSet))
-		return nil
-	}
-	if fingerprint == m.groupingFingerprint && agentSet == m.groupingAgentSetFingerprint {
-		logGroupingf("dashboard skip: already current fingerprint=%q agent_set=%q", shortFingerprint(fingerprint), shortFingerprint(agentSet))
-		return nil
-	}
-	if agentSet == m.groupingAttemptAgentSet && time.Since(m.groupingLastAttempt) < groupingRetryInterval {
-		logGroupingf("dashboard skip: retry backoff agent_set=%q age=%s", shortFingerprint(agentSet), time.Since(m.groupingLastAttempt).Round(time.Second))
-		return nil
-	}
-
-	m.groupingPending = true
-	m.groupingPendingFingerprint = fingerprint
-	m.groupingPendingAgentSet = agentSet
-	m.groupingAttemptFingerprint = fingerprint
-	m.groupingAttemptAgentSet = agentSet
-	m.groupingLastAttempt = time.Now()
-	logGroupingf("dashboard schedule: agents=%d fingerprint=%q agent_set=%q", len(m.agents), shortFingerprint(fingerprint), shortFingerprint(agentSet))
-	return groupingCmd(fingerprint, m.agents)
-}
-
 func (m model) groupedAgents() ([]agentGroup, []Agent, bool) {
 	if len(m.agents) == 0 {
 		return nil, nil, false
 	}
 
-	agentByID := make(map[string]Agent, len(m.agents))
-	used := make(map[string]bool, len(m.agents))
-	for _, a := range m.agents {
-		agentByID[a.ID] = a
-	}
-
 	var groups []agentGroup
-	for _, g := range m.groups {
-		var agents []Agent
-		for _, agentID := range g.AgentIDs {
-			a, ok := agentByID[agentID]
-			if !ok || used[agentID] {
-				continue
-			}
-			used[agentID] = true
-			agents = append(agents, a)
-		}
-		if len(agents) > 0 {
-			groups = append(groups, agentGroup{
-				Title:  normalizeGroupTitle(g.Title),
-				Agents: agents,
-			})
-		}
-	}
-
-	var remaining []Agent
+	groupIndex := make(map[string]int)
 	for _, a := range m.agents {
-		if !used[a.ID] {
-			remaining = append(remaining, a)
+		key, title := groupIdentity(a)
+		idx, ok := groupIndex[key]
+		if !ok {
+			idx = len(groups)
+			groupIndex[key] = idx
+			groups = append(groups, agentGroup{Title: title})
 		}
-	}
-
-	showHeaders := len(groups) > 0
-	if len(remaining) > 0 {
-		title := ""
-		if showHeaders {
-			title = "Generic"
-		}
-		groups = append(groups, agentGroup{Title: title, Agents: remaining})
+		groups[idx].Agents = append(groups[idx].Agents, a)
 	}
 
 	var ordered []Agent
@@ -322,7 +211,7 @@ func (m model) groupedAgents() ([]agentGroup, []Agent, bool) {
 		ordered = append(ordered, g.Agents...)
 	}
 
-	return groups, ordered, showHeaders
+	return groups, ordered, len(groups) > 1
 }
 
 func (m model) orderedAgents() []Agent {
@@ -338,11 +227,26 @@ func (m model) groupTitleForAgent(agentID string) string {
 	for _, group := range groups {
 		for _, a := range group.Agents {
 			if a.ID == agentID {
-				return displayGroupTitle(group.Title)
+				return group.Title
 			}
 		}
 	}
 	return ""
+}
+
+func groupIdentity(a Agent) (string, string) {
+	if a.Task != "" {
+		return "task:" + a.Task, "Task: " + a.Task
+	}
+
+	project := filepath.Base(a.CWD)
+	if project == "" || project == "." || project == "/" {
+		project = a.CWD
+	}
+	if project == "" {
+		project = "unknown"
+	}
+	return "repo:" + project, "Repo: " + project
 }
 
 func (m model) selectedAgentID() string {
@@ -446,9 +350,6 @@ func (m model) renderList() string {
 	}
 
 	s.WriteString("\n")
-	if m.groupingPending {
-		s.WriteString(pad(L) + lipgloss.NewStyle().Foreground(fg4).Render("grouping sessions into workstreams...") + "\n\n")
-	}
 
 	cap := m.capacity()
 	end := m.offset + cap
@@ -512,13 +413,12 @@ func (m model) renderList() string {
 }
 
 func renderGroupHeader(title string, count, width int) string {
-	label := displayGroupTitle(title)
-	if label == "" {
-		label = "Sessions"
+	if title == "" {
+		title = "Sessions"
 	}
 	countLabel := fmt.Sprintf(" %d", count)
-	ruleLen := max(width-len(label)-len(countLabel)-1, 8)
-	return lipgloss.NewStyle().Foreground(fg2).Bold(true).Render(label) +
+	ruleLen := max(width-len(title)-len(countLabel)-1, 8)
+	return lipgloss.NewStyle().Foreground(fg2).Bold(true).Render(title) +
 		lipgloss.NewStyle().Foreground(fg4).Render(countLabel) +
 		" " +
 		lipgloss.NewStyle().Foreground(fg4).Render(strings.Repeat("─", ruleLen))
@@ -586,30 +486,6 @@ func renderAgentRow(a Agent, selected bool, width int) string {
 	}
 
 	return line1.String() + "\n" + line2.String()
-}
-
-func displayGroupTitle(title string) string {
-	title = normalizeGroupTitle(title)
-	if title == "" {
-		return ""
-	}
-
-	title = strings.NewReplacer("-", " ", "_", " ").Replace(title)
-	parts := strings.Fields(title)
-	for i, part := range parts {
-		lower := strings.ToLower(part)
-		switch lower {
-		case "ui":
-			parts[i] = "UI"
-		case "api":
-			parts[i] = "API"
-		case "llm":
-			parts[i] = "LLM"
-		default:
-			parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
-		}
-	}
-	return strings.Join(parts, " ")
 }
 
 // ── detail view ────────────────────────────────────────
@@ -807,6 +683,7 @@ func renderSessionBody(a Agent, provider string, width int) string {
 	}
 
 	writeKV("state", a.State)
+	writeKV("source", a.Source)
 	writeKV("progress", a.Progress)
 	writeKV("updated", fmtAgo(a.UpdatedAt))
 	writeKV("heartbeat", fmtAgo(a.HeartbeatAt))

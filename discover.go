@@ -181,9 +181,9 @@ func registerDiscovered(db *sql.DB, agents []DiscoveredAgent) {
 		// Prefer stable session identity, then fall back to the current PID.
 		res, err := db.Exec(`
 			UPDATE agents
-			SET pid=?, cwd=?, heartbeat_at=?, updated_at=?
+			SET pid=?, cwd=?, source=?, heartbeat_at=?, updated_at=?
 			WHERE id=? AND ended_at IS NULL`,
-			a.PID, a.CWD, now, now, a.SessionID,
+			a.PID, a.CWD, a.Provider, now, now, a.SessionID,
 		)
 		if err == nil {
 			if rows, rowsErr := res.RowsAffected(); rowsErr == nil && rows > 0 {
@@ -193,9 +193,9 @@ func registerDiscovered(db *sql.DB, agents []DiscoveredAgent) {
 
 		res, err = db.Exec(`
 			UPDATE agents
-			SET heartbeat_at=?, updated_at=?
+			SET source=?, heartbeat_at=?, updated_at=?
 			WHERE pid=? AND ended_at IS NULL`,
-			now, now, a.PID,
+			a.Provider, now, now, a.PID,
 		)
 		if err == nil {
 			if rows, rowsErr := res.RowsAffected(); rowsErr == nil && rows > 0 {
@@ -219,6 +219,7 @@ func registerDiscovered(db *sql.DB, agents []DiscoveredAgent) {
 			Name:      fmt.Sprintf("%s/%s", a.Provider, dirName),
 			Task:      title,
 			Command:   a.Provider,
+			Source:    a.Provider,
 			CWD:       a.CWD,
 			PID:       a.PID,
 			State:     "active",

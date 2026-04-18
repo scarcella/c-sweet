@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS agents (
     name          TEXT NOT NULL,
     task          TEXT,
     command       TEXT NOT NULL,
+    source        TEXT NOT NULL DEFAULT 'managed',
     cwd           TEXT NOT NULL,
     pid           INTEGER NOT NULL,
     state         TEXT NOT NULL DEFAULT 'starting',
@@ -47,6 +48,7 @@ type Agent struct {
 	Name         string
 	Task         string
 	Command      string
+	Source       string
 	CWD          string
 	PID          int
 	State        string
@@ -77,6 +79,10 @@ func openStore() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureAgentSourceColumn(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -86,10 +92,14 @@ func insertAgent(db *sql.DB, a *Agent) error {
 	if a.StartedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
+	source := a.Source
+	if source == "" {
+		source = "managed"
+	}
 	_, err := db.Exec(`
-		INSERT OR IGNORE INTO agents (id, name, task, command, cwd, pid, state, heartbeat_at, started_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, a.Task, a.Command, a.CWD, a.PID, a.State, now, startedAt.Format(time.RFC3339), now,
+		INSERT OR IGNORE INTO agents (id, name, task, command, source, cwd, pid, state, heartbeat_at, started_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, a.Task, a.Command, source, a.CWD, a.PID, a.State, now, startedAt.Format(time.RFC3339), now,
 	)
 	return err
 }
@@ -131,7 +141,7 @@ func updateAgentFiles(db *sql.DB, id string, files []string) error {
 
 func listAgents(db *sql.DB) ([]Agent, error) {
 	rows, err := db.Query(`
-		SELECT id, name, COALESCE(task,''), command, cwd, pid, state,
+		SELECT id, name, COALESCE(task,''), command, COALESCE(source,'managed'), cwd, pid, state,
 		       COALESCE(summary,''), COALESCE(detail,''), COALESCE(blocker,''),
 		       COALESCE(progress,''), COALESCE(changed_files,'[]'),
 		       heartbeat_at, started_at, updated_at, ended_at
@@ -148,7 +158,7 @@ func listAgents(db *sql.DB) ([]Agent, error) {
 		var heartbeat, started, updated string
 		var ended sql.NullString
 		err := rows.Scan(
-			&a.ID, &a.Name, &a.Task, &a.Command, &a.CWD, &a.PID, &a.State,
+			&a.ID, &a.Name, &a.Task, &a.Command, &a.Source, &a.CWD, &a.PID, &a.State,
 			&a.Summary, &a.Detail, &a.Blocker, &a.Progress, &filesJSON,
 			&heartbeat, &started, &updated, &ended,
 		)
@@ -231,6 +241,37 @@ func getLatestEventByKind(db *sql.DB, agentID, kind string) (*Event, error) {
 	}
 	e.Time, _ = time.Parse(time.RFC3339, t)
 	return &e, nil
+}
+
+func ensureAgentSourceColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(agents)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			dataType   string
+			notNull    int
+			defaultV   sql.NullString
+			primaryKey int
+		)
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultV, &primaryKey); err != nil {
+			return err
+		}
+		if name == "source" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`ALTER TABLE agents ADD COLUMN source TEXT NOT NULL DEFAULT 'managed'`)
+	return err
 }
 
 type Event struct {

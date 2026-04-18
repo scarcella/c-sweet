@@ -15,5 +15,4 @@ func runPaths() {
 	fmt.Printf("config env   %s\n", info.ConfigEnv)
 	fmt.Printf("state dir    %s\n", info.StateDir)
 	fmt.Printf("store db     %s\n", info.StoreDB)
-	fmt.Printf("grouping log %s\n", info.GroupingLog)
 }

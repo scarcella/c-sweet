@@ -10,11 +10,10 @@ import (
 const appDirName = "csweet"
 
 type pathInfo struct {
-	ConfigDir   string
-	ConfigEnv   string
-	StateDir    string
-	StoreDB     string
-	GroupingLog string
+	ConfigDir string
+	ConfigEnv string
+	StateDir  string
+	StoreDB   string
 }
 
 func currentPathInfo() (pathInfo, error) {
@@ -34,16 +33,11 @@ func currentPathInfo() (pathInfo, error) {
 	if err != nil {
 		return pathInfo{}, err
 	}
-	groupingLog, err := groupingLogPath()
-	if err != nil {
-		return pathInfo{}, err
-	}
 	return pathInfo{
-		ConfigDir:   configDir,
-		ConfigEnv:   configEnv,
-		StateDir:    stateDir,
-		StoreDB:     storeDB,
-		GroupingLog: groupingLog,
+		ConfigDir: configDir,
+		ConfigEnv: configEnv,
+		StateDir:  stateDir,
+		StoreDB:   storeDB,
 	}, nil
 }
 
@@ -96,14 +90,6 @@ func storePath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "csweet.db"), nil
-}
-
-func groupingLogPath() (string, error) {
-	dir, err := stateDirPath()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "grouping.log"), nil
 }
 
 func ensureParentDir(path string) error {

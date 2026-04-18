@@ -22,10 +22,10 @@ func cleanStaleAgents(db *sql.DB) {
 		}
 
 		if !processAlive(a.PID) {
-			if isDiscoveredAgent(db, a.ID) {
+			if a.Source != "managed" {
 				updateAgentSummary(db, a.ID, "done",
 					fmt.Sprintf("session ended (pid %d)", a.PID),
-					"Discovered session process is no longer running.",
+					fmt.Sprintf("%s session is no longer running.", a.Source),
 					"", "")
 				updateAgentEnded(db, a.ID, "done")
 				continue
@@ -45,9 +45,4 @@ func cleanStaleAgents(db *sql.DB) {
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil
-}
-
-func isDiscoveredAgent(db *sql.DB, agentID string) bool {
-	event, err := getLatestEventByKind(db, agentID, "transcript_path")
-	return err == nil && event != nil
 }
